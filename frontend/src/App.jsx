@@ -23,6 +23,7 @@ import ResumeAnalyzerPage from './pages/ResumeAnalyzerPage';
 import InterviewPrepPage from './pages/InterviewPrepPage';
 import UserProfilePage from './pages/UserProfilePage';
 import FutureTrendsPage from './pages/FutureTrendsPage';
+import AdminDashboardPage from './pages/AdminDashboardPage';
 
 import { Sparkles, X, ShieldAlert, AlertCircle, Compass, Cpu, HelpCircle, Activity } from 'lucide-react';
 
@@ -31,6 +32,7 @@ const API_BASE_URL = 'http://localhost:8000/api';
 export default function App() {
   const [currentPage, setCurrentPage] = React.useState('landing');
   const [isLoggedIn, setIsLoggedIn] = React.useState(false);
+  const [isAdmin, setIsAdmin] = React.useState(false);
   const [userToken, setUserToken] = React.useState(null);
   
   // User profile and data
@@ -58,9 +60,11 @@ export default function App() {
   // Load token and profile on mount
   React.useEffect(() => {
     const savedToken = localStorage.getItem('careerdna_token');
+    const savedIsAdmin = localStorage.getItem('careerdna_is_admin') === 'true';
     if (savedToken) {
       setUserToken(savedToken);
       setIsLoggedIn(true);
+      setIsAdmin(savedIsAdmin);
       fetchUserData(savedToken);
     } else {
       checkBackendConnection();
@@ -195,13 +199,19 @@ export default function App() {
         
         if (res.ok) {
           localStorage.setItem('careerdna_token', data.token);
+          localStorage.setItem('careerdna_is_admin', data.user.is_staff ? 'true' : 'false');
           setUserToken(data.token);
           setIsLoggedIn(true);
+          setIsAdmin(!!data.user.is_staff);
           setAuthModalOpen(false);
           setProfile(data.user.profile);
           fetchUserData(data.token);
-          setCurrentPage('dashboard');
-          showNotification("Successfully logged in!", "success");
+          if (data.user.is_staff) {
+            setCurrentPage('admin');
+          } else {
+            setCurrentPage('dashboard');
+          }
+          showNotification(data.user.is_staff ? "Welcome, Admin!" : "Successfully logged in!", "success");
         } else {
           setAuthError(data.error || 'Login failed.');
         }
@@ -252,8 +262,10 @@ export default function App() {
 
   const handleLogout = () => {
     localStorage.removeItem('careerdna_token');
+    localStorage.removeItem('careerdna_is_admin');
     setUserToken(null);
     setIsLoggedIn(false);
+    setIsAdmin(false);
     setProfile(null);
     setMatches([]);
     setRoadmaps([]);
@@ -625,8 +637,9 @@ export default function App() {
   const isDashboardView = [
     'dashboard', 'assessment', 'matches', 'career-details', 'skill-gap', 
     'roadmap', 'learning-recs', 'ai-coach', 'resume-analyzer', 
-    'interview-prep', 'profile-settings', 'future-trends'
+    'interview-prep', 'profile-settings', 'future-trends', 'admin'
   ].includes(currentPage);
+
 
   const activeRoadmapNames = roadmaps.map(r => r.career_name);
 
@@ -734,6 +747,7 @@ export default function App() {
             setCurrentPage={setCurrentPage} 
             onLogout={handleLogout} 
             profile={profile}
+            isAdmin={isAdmin}
           />
           <main className="dashboard-content">
             {currentPage === 'dashboard' && <DashboardPage profile={profile} matches={matches} setCurrentPage={setCurrentPage} />}
@@ -775,6 +789,16 @@ export default function App() {
             )}
             {currentPage === 'profile-settings' && <UserProfilePage profile={profile} onUpdateProfile={handleUpdateProfile} />}
             {currentPage === 'future-trends' && <FutureTrendsPage />}
+            {currentPage === 'admin' && (
+              isAdmin 
+                ? <AdminDashboardPage userToken={userToken} />
+                : <div style={{ padding: '60px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '3rem', marginBottom: '16px' }}>🚫</div>
+                    <h2 style={{ color: 'var(--danger)', marginBottom: '8px' }}>Access Denied</h2>
+                    <p style={{ color: 'var(--text-muted)', marginBottom: '24px' }}>This page is restricted to administrators only.</p>
+                    <button className="btn btn-primary" onClick={() => setCurrentPage('dashboard')}>Go to Dashboard</button>
+                  </div>
+            )}
           </main>
         </div>
       ) : (

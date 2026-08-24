@@ -28,4 +28,10 @@ urlpatterns = [
     
     # Skill Gap
     path('ai/skill-gap/', views.skill_gap_analysis_view, name='api_skill_gap'),
+
+    # Admin Panel APIs
+    path('admin/users/', views.admin_users_list_view, name='api_admin_users'),
+    path('admin/user/<int:user_id>/', views.admin_user_detail_view, name='api_admin_user_detail'),
+    path('admin/stats/', views.admin_stats_view, name='api_admin_stats'),
+    path('admin/activities/', views.admin_activities_list_view, name='api_admin_activities'),
 ]

@@ -1,24 +1,34 @@
 from rest_framework import serializers
 from django.contrib.auth.models import User
-from .models import UserProfile, CareerMatch, CareerRoadmap, AICoachMessage, MockInterviewSession
+from .models import (
+    UserProfile, UserActivityLog, CareerMatch, 
+    CareerRoadmap, AICoachMessage, MockInterviewSession
+)
 
 class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserProfile
         fields = [
             'full_name', 'phone', 'avatar',
-            'academic_background', 'skills', 'interests',
+            'academic_background', 'skills', 'languages', 'interests',
             'mbti_personality', 'assessment_completed',
             'resume_content', 'resume_score', 'resume_feedback',
             'created_at', 'updated_at'
         ]
+
+class UserActivityLogSerializer(serializers.ModelSerializer):
+    username = serializers.ReadOnlyField(source='user.username')
+
+    class Meta:
+        model = UserActivityLog
+        fields = ['id', 'username', 'action_type', 'description', 'timestamp']
 
 class UserSerializer(serializers.ModelSerializer):
     profile = UserProfileSerializer(required=False)
 
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'password', 'profile']
+        fields = ['id', 'username', 'email', 'password', 'is_staff', 'date_joined', 'last_login', 'profile']
         extra_kwargs = {'password': {'write_only': True}}
 
     def create(self, validated_data):
@@ -55,3 +65,18 @@ class MockInterviewSessionSerializer(serializers.ModelSerializer):
         model = MockInterviewSession
         fields = '__all__'
         read_only_fields = ['user', 'created_at']
+
+class AdminUserDetailSerializer(serializers.ModelSerializer):
+    profile = UserProfileSerializer(read_only=True)
+    career_matches = CareerMatchSerializer(many=True, read_only=True)
+    roadmaps = CareerRoadmapSerializer(many=True, read_only=True)
+    interview_sessions = MockInterviewSessionSerializer(many=True, read_only=True)
+    activities = UserActivityLogSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            'id', 'username', 'email', 'is_staff', 'is_superuser', 
+            'date_joined', 'last_login', 'profile', 
+            'career_matches', 'roadmaps', 'interview_sessions', 'activities'
+        ]

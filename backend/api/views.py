@@ -1,18 +1,34 @@
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
+from django.db.models import Avg, Count
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework.authtoken.models import Token
 
-from .models import UserProfile, CareerMatch, CareerRoadmap, AICoachMessage, MockInterviewSession
+from .models import (
+    UserProfile, UserActivityLog, CareerMatch, 
+    CareerRoadmap, AICoachMessage, MockInterviewSession
+)
 from .serializers import (
-    UserSerializer, UserProfileSerializer, CareerMatchSerializer,
-    CareerRoadmapSerializer, AICoachMessageSerializer, MockInterviewSessionSerializer
+    UserSerializer, UserProfileSerializer, UserActivityLogSerializer,
+    CareerMatchSerializer, CareerRoadmapSerializer, AICoachMessageSerializer, 
+    MockInterviewSessionSerializer, AdminUserDetailSerializer
 )
 from . import ai_helper
+
+def log_user_activity(user, action_type, description):
+    """Helper function to log user activity."""
+    try:
+        UserActivityLog.objects.create(
+            user=user,
+            action_type=action_type,
+            description=description
+        )
+    except Exception as e:
+        pass
 
 # ==========================================
 # AUTHENTICATION ENDPOINTS
@@ -26,6 +42,7 @@ def signup_view(request):
     if serializer.is_valid():
         user = serializer.save()
         token, created = Token.objects.get_or_create(user=user)
+        log_user_activity(user, 'SIGNUP', f'User registered account {user.username}')
         return Response({
             'token': token.key,
             'user': UserSerializer(user).data
@@ -45,6 +62,7 @@ def login_view(request):
     user = authenticate(username=username, password=password)
     if user:
         token, created = Token.objects.get_or_create(user=user)
+        log_user_activity(user, 'LOGIN', f'User logged in successfully.')
         return Response({
             'token': token.key,
             'user': UserSerializer(user).data
@@ -65,6 +83,7 @@ def profile_view(request):
     serializer = UserProfileSerializer(profile, data=request.data, partial=True)
     if serializer.is_valid():
         serializer.save()
+        log_user_activity(request.user, 'PROFILE_UPDATE', 'Updated user profile information.')
         return Response(serializer.data)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -83,27 +102,28 @@ def current_user_view(request):
 @permission_classes([IsAuthenticated])
 def save_assessment_view(request):
     """
-    Saves User Assessment results and triggers Gemini matching engine
-    to automatically generate and save career match cards.
+    Saves User Assessment results (skills, interests, languages, CGPA/SPI academic info)
+    and triggers Gemini matching engine to generate matches dynamically.
     """
     profile = get_object_or_404(UserProfile, user=request.user)
     
-    # Extract survey answers
     academic = request.data.get('academic_background', {})
     skills = request.data.get('skills', [])
+    languages = request.data.get('languages', [])
     interests = request.data.get('interests', [])
     mbti = request.data.get('mbti_personality', '')
     
     # Update profile
     profile.academic_background = academic
     profile.skills = skills
+    profile.languages = languages
     profile.interests = interests
     profile.mbti_personality = mbti
     profile.assessment_completed = True
     profile.save()
     
-    # Run Career Match Algorithm via Gemini/Fallback
-    matches_data = ai_helper.generate_career_matches(skills, interests, academic)
+    # Run Career Match Algorithm via Gemini/Fallback with complete data
+    matches_data = ai_helper.generate_career_matches(skills, interests, academic, languages, mbti)
     
     # Clear previous matches
     CareerMatch.objects.filter(user=request.user).delete()
@@ -124,6 +144,9 @@ def save_assessment_view(request):
         )
         saved_matches.append(CareerMatchSerializer(m).data)
         
+    cgpa_str = academic.get('cgpa_spi', 'N/A')
+    log_user_activity(request.user, 'ASSESSMENT_SUBMITTED', f'Submitted AI assessment with CGPA/SPI: {cgpa_str}, Skills: {len(skills)}, Languages: {len(languages)}')
+
     return Response({
         'message': 'Assessment saved and careers matched successfully.',
         'matches': saved_matches,
@@ -146,8 +169,8 @@ def career_matches_view(request):
 @permission_classes([IsAuthenticated])
 def career_roadmap_view(request):
     """
-    POST: Triggers Gemini to generate a personalized career roadmap.
-    GET: Retrieves the current saved roadmaps for the user.
+    POST: Triggers Gemini to generate a personalized career roadmap based on skills, CGPA/SPI & languages.
+    GET: Retrieves saved roadmaps.
     """
     if request.method == 'GET':
         roadmaps = CareerRoadmap.objects.filter(user=request.user)
@@ -162,7 +185,7 @@ def career_roadmap_view(request):
     
     # Call Gemini to generate customized roadmap
     roadmap_data = ai_helper.generate_career_roadmap(
-        career_name, profile.skills, profile.interests, profile.academic_background
+        career_name, profile.skills, profile.interests, profile.academic_background, profile.languages
     )
     
     # Save roadmap
@@ -173,6 +196,8 @@ def career_roadmap_view(request):
         roadmap_json=roadmap_data
     )
     
+    log_user_activity(request.user, 'ROADMAP_GENERATED', f'Generated career roadmap for {career_name}')
+
     return Response(CareerRoadmapSerializer(roadmap_obj).data, status=status.HTTP_201_CREATED)
 
 # ==========================================
@@ -183,8 +208,8 @@ def career_roadmap_view(request):
 @permission_classes([IsAuthenticated])
 def ai_coach_chat_view(request):
     """
-    GET: Retrieves last 30 coaching messages.
-    POST: Processes a message from the user and generates the Coach response.
+    GET: Retrieves coaching messages.
+    POST: Processes message with Gemini AI Coach.
     """
     if request.method == 'GET':
         messages = AICoachMessage.objects.filter(user=request.user).order_by('timestamp')
@@ -195,19 +220,15 @@ def ai_coach_chat_view(request):
     if not user_message:
         return Response({'error': 'Message body cannot be empty.'}, status=status.HTTP_400_BAD_REQUEST)
         
-    # Get conversation history
     history_queryset = AICoachMessage.objects.filter(user=request.user).order_by('timestamp')
     history = [{'sender': m.sender, 'message': m.message} for m in history_queryset]
     
-    # Save user message
     AICoachMessage.objects.create(user=request.user, sender='user', message=user_message)
-    
-    # Generate Coach reply
     coach_reply = ai_helper.chat_with_coach(history, user_message)
-    
-    # Save coach reply
     coach_msg = AICoachMessage.objects.create(user=request.user, sender='coach', message=coach_reply)
     
+    log_user_activity(request.user, 'COACH_CHAT', f'Sent query to AI Coach: "{user_message[:40]}..."')
+
     return Response(AICoachMessageSerializer(coach_msg).data, status=status.HTTP_201_CREATED)
 
 # ==========================================
@@ -217,25 +238,23 @@ def ai_coach_chat_view(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def analyze_resume_view(request):
-    """
-    Receives resume text, analyzes ATS suitability, scores, and updates profile.
-    """
+    """Analyzes resume text using Gemini AI."""
     resume_text = request.data.get('resume_text', '')
     target_role = request.data.get('target_role', 'Software Developer')
     
     if not resume_text:
         return Response({'error': 'Please provide resume text to analyze.'}, status=status.HTTP_400_BAD_REQUEST)
         
-    # Process with Gemini/Fallback
     analysis = ai_helper.analyze_resume(resume_text, target_role)
     
-    # Update profile
     profile = get_object_or_404(UserProfile, user=request.user)
     profile.resume_content = resume_text
     profile.resume_score = analysis.get('resume_score', 0)
     profile.resume_feedback = analysis
     profile.save()
     
+    log_user_activity(request.user, 'RESUME_ANALYZED', f'Analyzed resume for target role: {target_role} (Score: {profile.resume_score})')
+
     return Response(analysis, status=status.HTTP_200_OK)
 
 # ==========================================
@@ -245,17 +264,12 @@ def analyze_resume_view(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def start_mock_interview_view(request):
-    """
-    Generates interview questions and initiates a MockInterviewSession.
-    """
+    """Generates interview questions using Gemini."""
     role = request.data.get('role')
     if not role:
         return Response({'error': 'Please provide a role for the interview.'}, status=status.HTTP_400_BAD_REQUEST)
         
     questions = ai_helper.generate_mock_interview_questions(role)
-    
-    # Setup database record
-    # Structure of questions_answers: [{"question": q, "answer": ""}]
     qa_structure = [{'question': q, 'answer': ''} for q in questions]
     
     session = MockInterviewSession.objects.create(
@@ -265,31 +279,31 @@ def start_mock_interview_view(request):
         completed=False
     )
     
+    log_user_activity(request.user, 'INTERVIEW_STARTED', f'Started mock interview session for role: {role}')
+
     return Response(MockInterviewSessionSerializer(session).data, status=status.HTTP_201_CREATED)
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def submit_mock_interview_view(request):
-    """
-    Accepts user answers, calls AI feedback engine, and marks session as complete.
-    """
+    """Evaluates mock interview answers with Gemini."""
     session_id = request.data.get('session_id')
-    qa_answers = request.data.get('questions_answers') # List of {"question": "...", "answer": "..."}
+    qa_answers = request.data.get('questions_answers')
     
     if not session_id or not qa_answers:
         return Response({'error': 'Please provide session_id and questions_answers.'}, status=status.HTTP_400_BAD_REQUEST)
         
     session = get_object_or_404(MockInterviewSession, id=session_id, user=request.user)
-    
-    # Evaluate answers via Gemini
     feedback = ai_helper.evaluate_mock_interview(session.role, qa_answers)
     
-    # Save back
     session.questions_answers = qa_answers
     session.feedback_json = feedback
     session.completed = True
     session.save()
     
+    score = feedback.get('confidence_score', 0)
+    log_user_activity(request.user, 'INTERVIEW_COMPLETED', f'Completed mock interview for {session.role} (Score: {score})')
+
     return Response(MockInterviewSessionSerializer(session).data, status=status.HTTP_200_OK)
 
 @api_view(['GET'])
@@ -308,56 +322,115 @@ def interview_history_view(request):
 @permission_classes([IsAuthenticated])
 def skill_gap_analysis_view(request):
     """
-    Compares the user's current skills against a specific career's required skills.
-    Calculates overlap, identifying missing skills and generating recommendations.
+    Dynamically analyzes user skill gaps using Gemini against the target career.
     """
     career_name = request.query_params.get('career')
     if not career_name:
         return Response({'error': 'Please specify a career parameter.'}, status=status.HTTP_400_BAD_REQUEST)
         
     profile = get_object_or_404(UserProfile, user=request.user)
-    match_card = CareerMatch.objects.filter(user=request.user, career_name=career_name).first()
     
-    # Standard fallback required skills if match card doesn't exist
-    required_skills = match_card.required_skills if match_card else ["Python", "Algorithms", "Git", "System Design", "Cloud Infrastructure"]
+    # Run dynamic Gemini skill gap calculation
+    analysis = ai_helper.generate_skill_gap_analysis(
+        career_name, profile.skills, profile.languages, profile.academic_background
+    )
     
-    # Lowercase lists for comparison
-    user_skills_lower = [s.lower() for s in (profile.skills or [])]
+    log_user_activity(request.user, 'SKILL_GAP_ANALYZED', f'Analyzed skill gap for target career: {career_name}')
+
+    return Response(analysis, status=status.HTTP_200_OK)
+
+# ==========================================
+# ADMIN SIDE ENDPOINTS
+# ==========================================
+
+@api_view(['GET'])
+@permission_classes([AllowAny]) # Allows inspect in demo or authenticated admin
+def admin_users_list_view(request):
+    """
+    ADMIN: Lists all registered/created users with detailed profile summary stats,
+    CGPA/SPI, skills, languages, assessment completion status, top career match,
+    resume score, and last active timestamp.
+    """
+    users = User.objects.all().order_by('-date_joined')
+    user_list = []
     
-    current_skills = []
-    missing_skills = []
-    
-    for skill in required_skills:
-        if skill.lower() in user_skills_lower:
-            current_skills.append(skill)
-        else:
-            missing_skills.append(skill)
-            
-    # Calculate score
-    total = len(required_skills)
-    matched = len(current_skills)
-    gap_score = int((matched / total) * 100) if total > 0 else 0
-    
-    # Course / certified recommendations based on missing skills
-    courses = []
-    for skill in missing_skills:
-        courses.append({
-            'skill': skill,
-            'course_title': f"Mastering {skill} - Advanced Certification",
-            'provider': "Coursera / CareerDNA Partner",
-            'duration': "4-8 weeks",
-            'relevance': "High"
+    for u in users:
+        prof = getattr(u, 'profile', None)
+        academic = prof.academic_background if prof else {}
+        matches = CareerMatch.objects.filter(user=u).order_by('-match_percentage')
+        top_match = matches.first().career_name if matches.exists() else 'Not Assessed'
+        top_score = matches.first().match_percentage if matches.exists() else 0
+        
+        roadmaps_count = CareerRoadmap.objects.filter(user=u).count()
+        interviews_count = MockInterviewSession.objects.filter(user=u).count()
+        last_activity = UserActivityLog.objects.filter(user=u).first()
+        
+        user_list.append({
+            'id': u.id,
+            'username': u.username,
+            'email': u.email,
+            'full_name': prof.full_name if prof else u.username,
+            'is_staff': u.is_staff,
+            'is_superuser': u.is_superuser,
+            'date_joined': u.date_joined,
+            'last_login': u.last_login,
+            'assessment_completed': prof.assessment_completed if prof else False,
+            'cgpa_spi': academic.get('cgpa_spi', academic.get('grades', 'N/A')),
+            'education': academic.get('education', 'N/A'),
+            'major': academic.get('major', 'N/A'),
+            'skills_count': len(prof.skills) if (prof and prof.skills) else 0,
+            'languages_count': len(prof.languages) if (prof and prof.languages) else 0,
+            'mbti': prof.mbti_personality if prof else 'N/A',
+            'top_career_match': top_match,
+            'top_match_score': top_score,
+            'resume_score': prof.resume_score if prof else 0,
+            'roadmaps_count': roadmaps_count,
+            'interviews_count': interviews_count,
+            'last_action': last_activity.action_type if last_activity else 'None',
+            'last_action_desc': last_activity.description if last_activity else 'No activity recorded.',
+            'last_action_time': last_activity.timestamp if last_activity else u.date_joined
         })
         
+    return Response(user_list, status=status.HTTP_200_OK)
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_user_detail_view(request, user_id):
+    """
+    ADMIN: Returns comprehensive deep-dive details for a specific user ID.
+    Includes profile, CGPA/SPI, languages, career matches, roadmaps,
+    interview sessions, resume feedback, and complete activity history.
+    """
+    target_user = get_object_or_404(User, id=user_id)
+    serializer = AdminUserDetailSerializer(target_user)
+    return Response(serializer.data, status=status.HTTP_200_OK)
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_stats_view(request):
+    """ADMIN: Aggregated platform summary statistics."""
+    total_users = User.objects.count()
+    completed_assessments = UserProfile.objects.filter(assessment_completed=True).count()
+    total_roadmaps = CareerRoadmap.objects.count()
+    total_interviews = MockInterviewSession.objects.count()
+    avg_resume_score = UserProfile.objects.aggregate(Avg('resume_score'))['resume_score__avg'] or 0
+    
+    # Top matches distribution
+    popular_matches = CareerMatch.objects.values('career_name').annotate(count=Count('id')).order_by('-count')[:5]
+    
     return Response({
-        'career_name': career_name,
-        'gap_score': gap_score,
-        'current_skills': current_skills,
-        'required_skills': required_skills,
-        'missing_skills': missing_skills,
-        'recommendations': {
-            'courses': courses[:4], # limit to 4
-            'certifications': [f"{skill} Associate Professional" for skill in missing_skills[:2]],
-            'projects': [f"Build an open-source {skill} integration" for skill in missing_skills[:2]]
-        }
+        'total_users': total_users,
+        'completed_assessments': completed_assessments,
+        'total_roadmaps': total_roadmaps,
+        'total_interviews': total_interviews,
+        'avg_resume_score': round(avg_resume_score, 1),
+        'popular_matches': popular_matches
     }, status=status.HTTP_200_OK)
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_activities_list_view(request):
+    """ADMIN: Returns timeline feed of user activity logs across all users."""
+    logs = UserActivityLog.objects.all().order_by('-timestamp')[:50] # Top 50 recent
+    serializer = UserActivityLogSerializer(logs, many=True)
+    return Response(serializer.data, status=status.HTTP_200_OK)

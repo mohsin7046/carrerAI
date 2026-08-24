@@ -2,12 +2,13 @@ import React from 'react';
 import { 
   LayoutDashboard, ClipboardList, Target, BarChart3, 
   Milestone, BookOpen, MessageSquare, FileText, 
-  Video, TrendingUp, User, Globe, LogOut, Cpu
+  Video, TrendingUp, User, Globe, LogOut, Cpu, ShieldCheck
 } from 'lucide-react';
 
-export default function Sidebar({ currentPage, setCurrentPage, onLogout, profile }) {
-  const menuItems = [
+export default function Sidebar({ currentPage, setCurrentPage, onLogout, profile, isAdmin }) {
+  const allMenuItems = [
     { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+    { id: 'admin', label: 'Admin Dashboard', icon: ShieldCheck, adminOnly: true },
     { id: 'assessment', label: 'AI Assessment', icon: ClipboardList },
     { id: 'matches', label: 'Match Results', icon: Target },
     { id: 'skill-gap', label: 'Skill Gap Analysis', icon: BarChart3 },
@@ -19,6 +20,9 @@ export default function Sidebar({ currentPage, setCurrentPage, onLogout, profile
     { id: 'future-trends', label: 'Future Job Trends', icon: TrendingUp },
     { id: 'profile-settings', label: 'Profile & Settings', icon: User },
   ];
+
+  // Only show admin item if user is admin
+  const menuItems = allMenuItems.filter(item => !item.adminOnly || isAdmin);
 
   return (
     <aside className="glass-card" style={{
@@ -103,11 +107,13 @@ export default function Sidebar({ currentPage, setCurrentPage, onLogout, profile
           </div>
         )}
 
-        {/* Menu Items */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        {/* Navigation list */}
+        <nav style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
           {menuItems.map((item) => {
             const Icon = item.icon;
-            const active = currentPage === item.id;
+            const isActive = currentPage === item.id;
+            const isAdminItem = item.id === 'admin';
+
             return (
               <button
                 key={item.id}
@@ -116,68 +122,73 @@ export default function Sidebar({ currentPage, setCurrentPage, onLogout, profile
                   display: 'flex',
                   alignItems: 'center',
                   gap: '12px',
-                  width: '100%',
                   padding: '12px 16px',
-                  background: active ? 'linear-gradient(90deg, rgba(109, 93, 252, 0.15) 0%, transparent 100%)' : 'transparent',
+                  borderRadius: '12px',
                   border: 'none',
-                  borderLeft: active ? '3px solid var(--primary)' : '3px solid transparent',
-                  borderRadius: '0 8px 8px 0',
-                  color: active ? '#fff' : 'var(--text-secondary)',
-                  fontFamily: 'var(--font-family)',
-                  fontWeight: active ? '600' : '400',
+                  background: isActive 
+                    ? 'linear-gradient(90deg, rgba(109, 93, 252, 0.2) 0%, rgba(79, 70, 229, 0.05) 100%)' 
+                    : isAdminItem ? 'rgba(239, 68, 68, 0.08)' : 'transparent',
+                  borderLeft: isActive ? '3px solid var(--cyan)' : isAdminItem ? '3px solid #ef4444' : '3px solid transparent',
+                  color: isActive ? 'var(--cyan)' : isAdminItem ? '#f87171' : 'var(--text-secondary)',
+                  fontWeight: isActive || isAdminItem ? '700' : '500',
                   fontSize: '0.9rem',
                   cursor: 'pointer',
-                  textAlign: 'left',
-                  transition: 'var(--transition-smooth)'
+                  transition: 'all 0.2s ease',
+                  textAlign: 'left'
                 }}
               >
-                <Icon size={18} style={{ color: active ? 'var(--cyan)' : 'var(--text-muted)' }} />
+                <Icon size={18} color={isActive ? 'var(--cyan)' : isAdminItem ? '#f87171' : 'var(--text-secondary)'} />
                 <span>{item.label}</span>
+                {isAdminItem && (
+                  <span style={{ marginLeft: 'auto', fontSize: '0.65rem', background: '#ef4444', color: '#fff', padding: '2px 6px', borderRadius: '100px', fontWeight: '800' }}>
+                    ADMIN
+                  </span>
+                )}
               </button>
             );
           })}
-        </div>
+        </nav>
       </div>
 
-      {/* Footer controls */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid var(--border-glass)', paddingTop: '15px' }}>
+      {/* Bottom actions */}
+      <div style={{ paddingTop: '20px', borderTop: '1px solid var(--border-color)' }}>
         <button
           onClick={() => setCurrentPage('landing')}
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '12px',
-            padding: '10px 16px',
-            background: 'transparent',
+            gap: '10px',
+            width: '100%',
+            padding: '10px 14px',
+            background: 'none',
             border: 'none',
-            color: 'var(--text-muted)',
-            fontFamily: 'var(--font-family)',
+            color: 'var(--text-secondary)',
             fontSize: '0.85rem',
             cursor: 'pointer',
-            textAlign: 'left'
+            marginBottom: '6px'
           }}
         >
-          <Globe size={16} />
-          <span>Exit Dashboard</span>
+          <Globe size={16} /> Back to Marketing Site
         </button>
+
         <button
           onClick={onLogout}
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '12px',
-            padding: '10px 16px',
-            background: 'transparent',
-            border: 'none',
-            color: 'var(--danger)',
-            fontFamily: 'var(--font-family)',
+            gap: '10px',
+            width: '100%',
+            padding: '10px 14px',
+            background: 'rgba(239, 68, 68, 0.08)',
+            border: '1px solid rgba(239, 68, 68, 0.2)',
+            borderRadius: '10px',
+            color: '#f87171',
             fontSize: '0.85rem',
-            cursor: 'pointer',
-            textAlign: 'left'
+            fontWeight: '600',
+            cursor: 'pointer'
           }}
         >
-          <LogOut size={16} />
-          <span>Sign Out</span>
+          <LogOut size={16} /> Sign Out
         </button>
       </div>
     </aside>

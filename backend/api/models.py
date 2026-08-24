@@ -8,9 +8,11 @@ class UserProfile(models.Model):
     avatar = models.CharField(max_length=255, blank=True, default='avatar_default')
     
     # Career DNA Assessment Data
-    academic_background = models.JSONField(default=dict, blank=True) # e.g. { "education": "", "grades": "", "achievements": "" }
-    skills = models.JSONField(default=list, blank=True) # e.g. ["Python", "Machine Learning"]
-    interests = models.JSONField(default=list, blank=True) # e.g. ["AI", "Solving Riddles"]
+    academic_background = models.JSONField(default=dict, blank=True) 
+    # e.g. { "education": "B.Tech", "major": "Computer Science", "cgpa_spi": "8.7", "grades": "A+", "achievements": "Hackathon Winner", "work_preference": "Remote" }
+    skills = models.JSONField(default=list, blank=True) # e.g. ["Python", "Machine Learning", "System Design"]
+    languages = models.JSONField(default=list, blank=True) # e.g. ["English", "Hindi", "Python", "C++", "JavaScript"]
+    interests = models.JSONField(default=list, blank=True) # e.g. ["Artificial Intelligence", "Robotics"]
     mbti_personality = models.CharField(max_length=50, blank=True) # e.g. INTJ, ENFP
     assessment_completed = models.BooleanField(default=False)
     
@@ -25,12 +27,24 @@ class UserProfile(models.Model):
     def __str__(self):
         return f"{self.user.username}'s Profile"
 
+class UserActivityLog(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='activities')
+    action_type = models.CharField(max_length=100) # LOGIN, SIGNUP, ASSESSMENT_SUBMITTED, ROADMAP_GENERATED, RESUME_ANALYZED, INTERVIEW_COMPLETED, COACH_CHAT
+    description = models.TextField()
+    timestamp = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f"{self.user.username} - {self.action_type} at {self.timestamp}"
+
 class CareerMatch(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='career_matches')
     career_name = models.CharField(max_length=255)
     match_percentage = models.IntegerField(default=0)
     salary_range = models.CharField(max_length=100)
-    demand_level = models.CharField(max_length=100) # e.g. High, Medium
+    demand_level = models.CharField(max_length=100) # e.g. High, Medium, Critical
     growth_potential = models.CharField(max_length=100) # e.g. +22% over 5 years
     required_skills = models.JSONField(default=list)
     description = models.TextField(blank=True)
